@@ -10,7 +10,7 @@ CREATE DATABASE IF NOT EXISTS aimldatasetdb
 USE aimldatasetdb;
 
 -- Create tasks table
-CREATE TABLE IF NOT EXISTS tasks (
+CREATE TABLE IF NOT EXISTS util_tasks (
     id VARCHAR(36) PRIMARY KEY,
     command VARCHAR(500) NOT NULL,
     parameters JSON DEFAULT NULL,
