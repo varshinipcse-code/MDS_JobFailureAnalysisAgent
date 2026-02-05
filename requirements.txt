@@ -1,0 +1,14 @@
+# FastAPI and web server
+fastapi==0.109.2
+uvicorn[standard]==0.27.1
+
+# Database
+sqlalchemy[asyncio]==2.0.25
+asyncmy==0.2.9
+alembic==1.13.1
+
+# Configuration
+pydantic-settings==2.1.0
+
+# Utilities
+python-multipart==0.0.9
