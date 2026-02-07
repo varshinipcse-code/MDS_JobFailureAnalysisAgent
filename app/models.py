@@ -15,13 +15,13 @@ class TaskStatus(str, enum.Enum):
 
 
 class Task(Base):
-    __tablename__ = "tasks"
+    __tablename__ = "util_tasks"
 
     id = Column(String(36), primary_key=True)
     command = Column(String(500), nullable=False)
     parameters = Column(JSON, nullable=True)
     status = Column(
-        Enum(TaskStatus),
+        Enum(TaskStatus, values_callable=lambda x: [e.value for e in x]),
         default=TaskStatus.PENDING,
         nullable=False,
         index=True,

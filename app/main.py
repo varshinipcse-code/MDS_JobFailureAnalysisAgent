@@ -2,7 +2,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 from app.routers import tasks
 from app.services.task_executor import task_executor
@@ -40,16 +40,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(tasks.router)
+# Create root router with service prefix
+api_router = APIRouter(prefix="/mdsutilserv")
 
 
-@app.get("/health")
+@api_router.get("/health")
 async def health_check():
     """Health check endpoint."""
     return {"status": "healthy"}
 
 
-@app.get("/")
+@api_router.get("/")
 async def root():
     """Root endpoint with API info."""
     return {
@@ -57,3 +58,10 @@ async def root():
         "version": "1.0.0",
         "docs": "/docs",
     }
+
+
+# Include tasks router under the api router
+api_router.include_router(tasks.router)
+
+# Mount the api router on the app
+app.include_router(api_router)

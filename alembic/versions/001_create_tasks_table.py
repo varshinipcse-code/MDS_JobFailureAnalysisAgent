@@ -18,7 +18,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.create_table(
-        'tasks',
+        'util_tasks',
         sa.Column('id', sa.String(36), primary_key=True),
         sa.Column('command', sa.String(500), nullable=False),
         sa.Column('parameters', sa.JSON(), nullable=True),
@@ -36,10 +36,10 @@ def upgrade() -> None:
         sa.Column('started_at', sa.DateTime(), nullable=True),
         sa.Column('completed_at', sa.DateTime(), nullable=True),
     )
-    op.create_index('ix_tasks_status', 'tasks', ['status'])
+    op.create_index('ix_util_tasks_status', 'util_tasks', ['status'])
 
 
 def downgrade() -> None:
-    op.drop_index('ix_tasks_status', table_name='tasks')
-    op.drop_table('tasks')
+    op.drop_index('ix_util_tasks_status', table_name='util_tasks')
+    op.drop_table('util_tasks')
     op.execute("DROP TYPE IF EXISTS taskstatus")

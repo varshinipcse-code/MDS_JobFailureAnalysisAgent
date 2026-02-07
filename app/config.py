@@ -8,9 +8,9 @@ class Settings(BaseSettings):
     # Database connection parameters (can be overridden by env vars)
     db_host: str = "localhost"
     db_port: int = 3306
-    db_name: str = "taskdb"
-    db_user: str = "taskuser"
-    db_password: str = "taskpassword"
+    db_name: str = "aimldatasetdb"
+    db_user: str = "root"
+    db_password: str = "test1234"
 
     # Optional: override entire connection URL (takes precedence if set)
     database_url: Optional[str] = None
