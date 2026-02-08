@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Optional
 
@@ -16,6 +17,8 @@ from app.schemas import (
 )
 from app.services.task_executor import task_executor
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
@@ -27,6 +30,11 @@ async def submit_task(
     """Submit a new task for execution."""
     task_id = str(uuid.uuid4())
 
+    logger.info(
+        "Submitting task: task_id=%s, command=%s, parameters=%s",
+        task_id, task_data.command, task_data.parameters
+    )
+
     task = Task(
         id=task_id,
         command=task_data.command,
@@ -36,6 +44,8 @@ async def submit_task(
 
     db.add(task)
     await db.commit()
+
+    logger.info("Task submitted successfully: task_id=%s", task_id)
 
     return TaskSubmitResponse(
         task_id=task_id,
@@ -51,6 +61,8 @@ async def list_tasks(
     db: AsyncSession = Depends(get_db),
 ):
     """List all tasks with pagination."""
+    logger.info("Listing tasks: page=%d, page_size=%d, status=%s", page, page_size, status)
+
     query = select(Task)
 
     if status:
@@ -82,6 +94,8 @@ async def get_task(
     db: AsyncSession = Depends(get_db),
 ):
     """Get task status and details."""
+    logger.info("Retrieving task: task_id=%s", task_id)
+
     result = await db.execute(select(Task).where(Task.id == task_id))
     task = result.scalar_one_or_none()
 
@@ -97,13 +111,20 @@ async def cancel_task(
     db: AsyncSession = Depends(get_db),
 ):
     """Cancel a pending or running task."""
+    logger.info("Cancellation requested: task_id=%s", task_id)
+
     result = await db.execute(select(Task).where(Task.id == task_id))
     task = result.scalar_one_or_none()
 
     if not task:
+        logger.warning("Cancel failed - task not found: task_id=%s", task_id)
         raise HTTPException(status_code=404, detail="Task not found")
 
     if task.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
+        logger.info(
+            "Cancel skipped - task in terminal state: task_id=%s, status=%s",
+            task_id, task.status.value
+        )
         return TaskCancelResponse(
             task_id=task_id,
             status=task.status,
@@ -118,6 +139,7 @@ async def cancel_task(
             .values(status=TaskStatus.CANCELLED)
         )
         await db.commit()
+        logger.info("Task cancelled: task_id=%s", task_id)
         return TaskCancelResponse(
             task_id=task_id,
             status=TaskStatus.CANCELLED,
@@ -127,12 +149,14 @@ async def cancel_task(
     if task.status == TaskStatus.RUNNING:
         # Task is running, request termination
         task_executor.request_cancel(task_id)
+        logger.info("Cancellation requested for running task: task_id=%s", task_id)
         return TaskCancelResponse(
             task_id=task_id,
             status=TaskStatus.RUNNING,
             message="Cancellation requested for running task",
         )
 
+    logger.warning("Unable to cancel task: task_id=%s, status=%s", task_id, task.status.value)
     return TaskCancelResponse(
         task_id=task_id,
         status=task.status,
