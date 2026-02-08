@@ -8,9 +8,10 @@ ENV LANG=C.UTF-8 \
 USER root
 
 # Fix for Debian Buster EOL - use archive repositories
-RUN sed -i 's|deb.debian.org|archive.debian.org|g' /etc/apt/sources.list && \
-    sed -i 's|security.debian.org|archive.debian.org/debian-security|g' /etc/apt/sources.list && \
-    sed -i '/buster-updates/d' /etc/apt/sources.list
+RUN echo "deb http://archive.debian.org/debian/ buster main contrib non-free" > /etc/apt/sources.list && \
+      echo "deb http://archive.debian.org/debian-security/ buster/updates main contrib non-free" >> /etc/apt/sources.list && \
+      apt-get -o Acquire::Check-Valid-Until=false update && \
+      apt-get install -y pkg-config python3-dev default-libmysqlclient-dev build-essential vim
 
 # Install common Linux utilities and developer tools
 RUN apt-get update && apt-get install -y --no-install-recommends \

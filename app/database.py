@@ -1,34 +1,46 @@
 import logging
 
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker, declarative_base
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Get SSL connect_args from settings
+connect_args = settings.get_ssl_args()
+
 logger.info(
-    "Initializing database engine: host=%s, port=%d, database=%s",
-    settings.db_host, settings.db_port, settings.db_name
+    "Initializing database engine: host=%s, port=%d, database=%s, ssl=%s",
+    settings.db_host, settings.db_port, settings.db_name, bool(connect_args)
 )
 
-engine = create_async_engine(
+engine = create_engine(
     settings.db_connection_url,
     echo=False,
     pool_pre_ping=True,
+    pool_recycle=3600,
     pool_size=10,
     max_overflow=20,
+    connect_args=connect_args,
 )
 
-AsyncSessionLocal = async_sessionmaker(
-    engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
+SessionLocal = sessionmaker(
+    bind=engine,
+    autocommit=False,
+    autoflush=False,
 )
 
 Base = declarative_base()
 
 
-async def get_db() -> AsyncSession:
-    async with AsyncSessionLocal() as session:
-        yield session
+def get_db() -> Session:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_db_session() -> Session:
+    return SessionLocal()

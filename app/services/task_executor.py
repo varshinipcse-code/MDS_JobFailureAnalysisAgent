@@ -5,10 +5,10 @@ from datetime import datetime
 from typing import Dict, Optional
 
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import AsyncSessionLocal
+from app.database import get_db_session
 from app.models import Task, TaskStatus
 
 logger = logging.getLogger(__name__)
@@ -51,16 +51,24 @@ class TaskExecutor:
 
     async def _poll_and_execute(self):
         """Poll for pending tasks and execute one if available."""
-        async with AsyncSessionLocal() as session:
-            task = await self._claim_task(session)
-            if task:
-                await self._execute_task(session, task)
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(None, self._poll_and_execute_sync)
 
-    async def _claim_task(self, session: AsyncSession) -> Optional[Task]:
+    def _poll_and_execute_sync(self):
+        """Synchronous poll and execute."""
+        session = get_db_session()
+        try:
+            task = self._claim_task(session)
+            if task:
+                self._execute_task(session, task)
+        finally:
+            session.close()
+
+    def _claim_task(self, session: Session) -> Optional[Task]:
         """Atomically claim a pending task using SELECT FOR UPDATE SKIP LOCKED."""
         try:
             # Use FOR UPDATE SKIP LOCKED to ensure only one instance claims the task
-            result = await session.execute(
+            result = session.execute(
                 select(Task)
                 .where(Task.status == TaskStatus.PENDING)
                 .order_by(Task.created_at)
@@ -73,18 +81,18 @@ class TaskExecutor:
                 task.status = TaskStatus.RUNNING
                 task.locked_by = settings.instance_id
                 task.started_at = datetime.utcnow()
-                await session.commit()
-                await session.refresh(task)
+                session.commit()
+                session.refresh(task)
                 logger.info(f"Claimed task {task.id} on instance {settings.instance_id}")
                 return task
 
         except Exception as e:
-            await session.rollback()
+            session.rollback()
             logger.exception(f"Error claiming task: {e}")
 
         return None
 
-    async def _execute_task(self, session: AsyncSession, task: Task):
+    def _execute_task(self, session: Session, task: Task):
         """Execute a task command via subprocess."""
         try:
             # Build command
@@ -94,14 +102,8 @@ class TaskExecutor:
 
             logger.info(f"Executing task {task.id}: {' '.join(cmd)}")
 
-            # Run subprocess in a thread to avoid blocking
-            loop = asyncio.get_event_loop()
-            result, exit_code = await loop.run_in_executor(
-                None,
-                self._run_subprocess,
-                task.id,
-                cmd,
-            )
+            # Run subprocess
+            result, exit_code = self._run_subprocess(task.id, cmd)
 
             # Check if cancelled during execution
             if self._cancel_flags.pop(task.id, False):
@@ -113,7 +115,7 @@ class TaskExecutor:
                 final_status = TaskStatus.FAILED
 
             # Update task with result
-            await session.execute(
+            session.execute(
                 update(Task)
                 .where(Task.id == task.id)
                 .values(
@@ -123,12 +125,12 @@ class TaskExecutor:
                     completed_at=datetime.utcnow(),
                 )
             )
-            await session.commit()
+            session.commit()
             logger.info(f"Task {task.id} completed with status {final_status}")
 
         except Exception as e:
             logger.exception(f"Error executing task {task.id}: {e}")
-            await session.execute(
+            session.execute(
                 update(Task)
                 .where(Task.id == task.id)
                 .values(
@@ -137,13 +139,13 @@ class TaskExecutor:
                     completed_at=datetime.utcnow(),
                 )
             )
-            await session.commit()
+            session.commit()
         finally:
             self.running_processes.pop(task.id, None)
             self._cancel_flags.pop(task.id, None)
 
     def _run_subprocess(self, task_id: str, cmd: list) -> tuple:
-        """Run subprocess synchronously (called from executor)."""
+        """Run subprocess synchronously."""
         try:
             process = subprocess.Popen(
                 cmd,
