@@ -354,7 +354,7 @@ async def rca_health_check():
         return {
             "status": "healthy",
             "service": "RCA Service",
-            "agent_library_version": "0.3.0.dev0+gitd4ab809",
+            "agent_library_version": "0.3.0.dev0+gitad585a9",
             "environment": rca_settings.service_environment,
             "github_config": {
                 "owner": rca_settings.github_owner,
