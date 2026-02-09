@@ -1,4 +1,4 @@
-FROM dockerhub.paypalcorp.com/core-data-platform/python:3.9-slim-buster
+FROM dockerhub.paypalcorp.com/core-data-platform/python:3.11-slim-buster
 
 # Setup env
 ENV LANG=C.UTF-8 \
