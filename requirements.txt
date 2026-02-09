@@ -10,6 +10,10 @@ alembic==1.13.1
 
 # Configuration
 pydantic-settings==2.1.0
+jproperties==2.1.1
 
 # Utilities
 python-multipart==0.0.9
+
+# RCA Agent Library
+mdlc-mds-agents==0.3.0

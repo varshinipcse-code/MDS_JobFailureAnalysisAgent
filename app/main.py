@@ -5,8 +5,8 @@ from logging.handlers import RotatingFileHandler
 
 from fastapi import APIRouter, FastAPI
 
-from app.config import settings
-from app.routers import tasks
+from app.config import settings, rca_settings
+from app.routers import tasks, rca
 from app.services.task_executor import task_executor
 
 
@@ -90,8 +90,9 @@ async def root():
     }
 
 
-# Include tasks router under the api router
+# Include routers under the api router
 api_router.include_router(tasks.router)
+api_router.include_router(rca.router)
 
 # Mount the api router on the app
 app.include_router(api_router)
