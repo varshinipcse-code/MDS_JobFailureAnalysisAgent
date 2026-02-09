@@ -60,6 +60,7 @@ RUN pip install -r requirements.txt
 COPY app/ ./app/
 COPY alembic/ ./alembic/
 COPY alembic.ini .
+COPY config/ ./config/
 
 # Expose port
 EXPOSE 8000
