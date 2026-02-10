@@ -1,4 +1,4 @@
-FROM dockerhub.paypalcorp.com/core-data-platform/python:3.9-slim-buster
+FROM dockerhub.paypalcorp.com/core-data-platform/python:3.11-slim-buster
 
 # Setup env
 ENV LANG=C.UTF-8 \
@@ -54,15 +54,16 @@ WORKDIR /app
 # Copy requirements and install Python dependencies
 # Use PayPal Artifactory PyPI mirror and trusted hosts for SSL issues
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+RUN pip install --timeout=600 -r requirements.txt
 
 # Copy application code
 COPY app/ ./app/
 COPY alembic/ ./alembic/
 COPY alembic.ini .
+COPY config/ ./config/
 
 # Expose port
 EXPOSE 8000
 
-# Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Run the application with increased timeout for long-running RCA requests
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "300"]

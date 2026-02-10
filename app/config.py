@@ -1,7 +1,10 @@
 import os
-from typing import Optional
+import re
+from pathlib import Path
+from typing import Optional, List
 from pydantic_settings import BaseSettings
 from pydantic import computed_field
+from jproperties import Properties
 
 
 class Settings(BaseSettings):
@@ -75,4 +78,169 @@ class Settings(BaseSettings):
         extra = "ignore"
 
 
+class RCAServiceSettings:
+    """RCA Service configuration loaded from properties files."""
+
+    def __init__(self, env: str = "dev"):
+        """
+        Initialize settings by loading properties files.
+
+        Args:
+            env: Environment name (dev or prod). Defaults to 'dev'.
+        """
+        self.env = env
+        self._properties = Properties()
+        self._load_properties()
+
+    def _load_properties(self):
+        """Load properties files in order: base -> environment-specific."""
+        # Get the config directory (relative to this file)
+        config_dir = Path(__file__).parent.parent / "config"
+
+        # Load base properties
+        base_file = config_dir / "service.properties"
+        if base_file.exists():
+            with open(base_file, "rb") as f:
+                self._properties.load(f)
+
+        # Load environment-specific properties (overrides base)
+        env_file = config_dir / f"service-{self.env}.properties"
+        if env_file.exists():
+            with open(env_file, "rb") as f:
+                self._properties.load(f)
+
+    def _get_property(self, key: str, default: str = "") -> str:
+        """Get property value, with environment variable expansion."""
+        value = self._properties.get(key)
+        if value is None:
+            return default
+
+        # Get the actual value from the PropertyTuple
+        prop_value = value.data
+
+        # Handle environment variable substitution ${VAR:default}
+        if "${" in prop_value:
+            pattern = r'\$\{([^:}]+)(?::([^}]*))?\}'
+
+            def replace_env(match):
+                env_var = match.group(1)
+                default_val = match.group(2) if match.group(2) is not None else ""
+                return os.getenv(env_var, default_val)
+
+            prop_value = re.sub(pattern, replace_env, prop_value)
+
+        return prop_value
+
+    # API Server Configuration
+    @property
+    def api_host(self) -> str:
+        return self._get_property("api.host", "0.0.0.0")
+
+    @property
+    def api_port(self) -> int:
+        return int(self._get_property("api.port", "8000"))
+
+    @property
+    def api_title(self) -> str:
+        return self._get_property("api.title", "MDS RCA Service")
+
+    @property
+    def api_description(self) -> str:
+        return self._get_property("api.description", "Root Cause Analysis service")
+
+    @property
+    def api_version(self) -> str:
+        return self._get_property("api.version", "1.0.0")
+
+    # CORS Configuration
+    @property
+    def cors_origins(self) -> List[str]:
+        origins_str = self._get_property("cors.origins", "*")
+        if origins_str == "*":
+            return ["*"]
+        return [origin.strip() for origin in origins_str.split(",")]
+
+    @property
+    def cors_allow_credentials(self) -> bool:
+        return self._get_property("cors.allow_credentials", "true").lower() == "true"
+
+    # Logging Configuration
+    @property
+    def log_level(self) -> str:
+        return self._get_property("log.level", "INFO")
+
+    @property
+    def log_format(self) -> str:
+        return self._get_property(
+            "log.format",
+            "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+        )
+
+    # Service Metadata
+    @property
+    def service_name(self) -> str:
+        return self._get_property("service.name", "MDS RCA Service")
+
+    @property
+    def service_environment(self) -> str:
+        return self.env
+
+    # GitHub Configuration
+    @property
+    def github_owner(self) -> str:
+        return self._get_property("github.owner", "AIML-R")
+
+    @property
+    def github_repo(self) -> str:
+        return self._get_property("github.repo", "aimldatasetserv")
+
+    @property
+    def github_branch(self) -> str:
+        return self._get_property("github.branch", "main")
+
+    # RCA Configuration
+    @property
+    def rca_max_iterations(self) -> int:
+        return int(self._get_property("rca.max_iterations", "3"))
+
+    @property
+    def rca_enable_quality_metrics(self) -> bool:
+        return self._get_property("rca.enable_quality_metrics", "true").lower() == "true"
+
+    def get_info(self) -> dict:
+        """Get configuration info (safe for logging)."""
+        return {
+            "service_name": self.service_name,
+            "environment": self.service_environment,
+            "api_host": self.api_host,
+            "api_port": self.api_port,
+            "api_version": self.api_version,
+            "log_level": self.log_level,
+            "cors_origins": self.cors_origins,
+            "github_owner": self.github_owner,
+            "github_repo": self.github_repo,
+            "github_branch": self.github_branch,
+            "rca_max_iterations": self.rca_max_iterations,
+            "rca_enable_quality_metrics": self.rca_enable_quality_metrics,
+        }
+
+
+def get_rca_settings(env: str = None) -> RCAServiceSettings:
+    """
+    Get RCA service settings based on environment.
+
+    Args:
+        env: Environment name. If None, reads from AGENT_ENV environment variable.
+
+    Returns:
+        RCAServiceSettings instance with loaded configuration.
+    """
+    if env is None:
+        env = os.getenv("AGENT_ENV", "dev")
+
+    return RCAServiceSettings(env)
+
+
+# Global settings instances
 settings = Settings()
+rca_settings = get_rca_settings()
