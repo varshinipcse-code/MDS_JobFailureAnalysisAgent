@@ -6,6 +6,8 @@ from typing import Optional, List, Dict, Any
 import time
 from datetime import datetime
 import logging
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 # Import from the installed mdlc-mds-agents library
 from mdlc.mds.agents import JobFailureAnalysisAgent, JobFailureAnalysis
@@ -227,18 +229,28 @@ async def analyze_job_failure(job_id: str, request: RCARequest = None):
     logger.info(f"Starting RCA analysis for job_id={job_id}, max_iterations={max_iterations}")
 
     try:
-        # Initialize agent with configuration
-        config = get_agent_settings()  # Uses AGENT_ENV from environment
-        agent = JobFailureAnalysisAgent(
-            max_iterations=max_iterations,
-            config=config
-        )
+        # Run agent in thread pool to avoid async/sync conflicts
+        # The agent library uses sync LLM clients which conflict with FastAPI's async loop
+        loop = asyncio.get_event_loop()
 
-        # Execute analysis
-        result: Optional[JobFailureAnalysis] = agent.analyze(
-            job_id=job_id,
-            max_iterations=max_iterations
-        )
+        def run_agent_sync():
+            # Initialize agent with configuration
+            config = get_agent_settings()  # Uses AGENT_ENV from environment
+            agent = JobFailureAnalysisAgent(
+                max_iterations=max_iterations,
+                config=config
+            )
+            # Execute analysis
+            return agent.analyze(
+                job_id=job_id,
+                max_iterations=max_iterations
+            )
+
+        # Execute in thread pool
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            result: Optional[JobFailureAnalysis] = await loop.run_in_executor(
+                executor, run_agent_sync
+            )
 
         execution_time = time.time() - start_time
 
@@ -354,7 +366,7 @@ async def rca_health_check():
         return {
             "status": "healthy",
             "service": "RCA Service",
-            "agent_library_version": "0.3.0.dev0+gitad585a9",
+            "agent_library_version": "0.3.0.dev0+gitecff8a0",
             "environment": rca_settings.service_environment,
             "github_config": {
                 "owner": rca_settings.github_owner,
