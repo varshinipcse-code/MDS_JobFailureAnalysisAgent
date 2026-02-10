@@ -15,5 +15,8 @@ jproperties==2.1.1
 # Utilities
 python-multipart==0.0.9
 
-# RCA Agent Library
+# RCA Agent Library (includes all dependencies)
 mdlc-mds-agents==0.3.0.dev0+gitad585a9
+
+# Additional dependencies for RCA features
+nest-asyncio==1.6.0
