@@ -93,20 +93,36 @@ class TaskExecutor:
         return None
 
     def _execute_task(self, session: Session, task: Task):
-        """Execute a task command via subprocess."""
+        """Execute a task command via subprocess OR run DASH eval/hash in-process."""
         try:
-            # Build command
-            cmd = [task.command]
-            if task.parameters:
-                cmd.extend(task.parameters)
+            # If cancellation was requested before we start
+            if self._cancel_flags.get(task.id, False):
+                final_status = TaskStatus.CANCELLED
+                result = "Task was cancelled before start"
+                exit_code = None
+                self._finalize_task(session, task.id, final_status, result, exit_code)
+                return
 
-            logger.info(f"Executing task {task.id}: {' '.join(cmd)}")
+            # Dispatch: treat command="eval" or command="hash" as DASH tasks
+            if task.command in ("eval", "hash"):
+                logger.info(f"Executing DASH task {task.id}: {task.command} {task.parameters or []}")
+                result, exit_code = self._run_dash_task(task)
+            else:
+                # Existing subprocess execution
+                cmd = [task.command] if task.command else []
+                if task.parameters:
+                    cmd.extend(task.parameters)
 
-            # Run subprocess
-            result, exit_code = self._run_subprocess(task.id, cmd)
+                if not cmd:
+                    result, exit_code = ("Command not provided", 127)
+                else:
+                    logger.info(f"Executing task {task.id}: {' '.join(cmd)}")
+                    result, exit_code = self._run_subprocess(task.id, cmd)
 
             # Check if cancelled during execution
-            if self._cancel_flags.pop(task.id, False):
+            # NOTE: For subprocess tasks, we can terminate the process.
+            # For in-process DASH tasks, we cannot reliably interrupt; cancellation will apply only if requested before start.
+            if self._cancel_flags.pop(task.id, False) and task.id in self.running_processes:
                 final_status = TaskStatus.CANCELLED
                 result = "Task was cancelled"
             elif exit_code == 0:
@@ -114,35 +130,143 @@ class TaskExecutor:
             else:
                 final_status = TaskStatus.FAILED
 
-            # Update task with result
-            session.execute(
-                update(Task)
-                .where(Task.id == task.id)
-                .values(
-                    status=final_status,
-                    result=result,
-                    exit_code=str(exit_code) if exit_code is not None else None,
-                    completed_at=datetime.utcnow(),
-                )
-            )
-            session.commit()
+            self._finalize_task(session, task.id, final_status, result, exit_code)
             logger.info(f"Task {task.id} completed with status {final_status}")
 
         except Exception as e:
             logger.exception(f"Error executing task {task.id}: {e}")
-            session.execute(
-                update(Task)
-                .where(Task.id == task.id)
-                .values(
-                    status=TaskStatus.FAILED,
-                    result=str(e),
-                    completed_at=datetime.utcnow(),
-                )
-            )
-            session.commit()
+            self._finalize_task(session, task.id, TaskStatus.FAILED, str(e), None)
         finally:
             self.running_processes.pop(task.id, None)
             self._cancel_flags.pop(task.id, None)
+
+    def _finalize_task(self, session: Session, task_id: str, status: TaskStatus, result: str, exit_code: Optional[int]):
+        session.execute(
+            update(Task)
+            .where(Task.id == task_id)
+            .values(
+                status=status,
+                result=result,
+                exit_code=str(exit_code) if exit_code is not None else None,
+                completed_at=datetime.utcnow(),
+            )
+        )
+        session.commit()
+
+    def _run_dash_task(self, task: Task) -> tuple[str, int]:
+        """
+        Run DASH EVAL or HASH in-process.
+
+        command:
+          "eval"  -> runs run_eval()
+          "hash"  -> runs run_hash()
+
+        parameters:
+          CLI-style flags (same format as DPS dash.py expects)
+        """
+
+        import argparse
+        import os
+
+        parser = argparse.ArgumentParser(add_help=False)
+        parser.add_argument("--task_id", default=task.id)
+        parser.add_argument("--source_table", required=True)
+
+        # EVAL args
+        parser.add_argument("--eval_output_path")
+        parser.add_argument("--eval_report_path")
+        parser.add_argument("--is_reattestation", default="false")
+
+        # HASH args
+        parser.add_argument("--target_table")
+        parser.add_argument("--approve_input_path")
+        parser.add_argument("--approve_output_path")
+        parser.add_argument("--approve_report_path")
+        parser.add_argument("--dash_zip_path")
+
+        args = parser.parse_args(task.parameters or [])
+
+        from mdlc.mds.cloud.gcp_logging import config_global_logger
+        from mdlc.mds.cloud.config import (
+            PiiConfig,
+            DashEvalJobConfig,
+            DashHashJobConfig,
+            SplunkLogConfig,
+        )
+
+        splunk_cfg = SplunkLogConfig(
+            source="mdsutil",
+            splunk_url=os.getenv("SPLUNK_URL"),
+            service_component=os.getenv("SERVICE_NAME", "mdsutil"),
+            task_id=args.task_id,
+        )
+
+        dash_logger = config_global_logger(splunk_cfg)
+        dash_logger.info(f"Starting DASH {task.command.upper()} task_id={args.task_id}")
+
+        if task.command == "eval":
+
+            if not args.eval_output_path or not args.eval_report_path:
+                return "Missing --eval_output_path or --eval_report_path for eval", 2
+
+            pii_cfg = PiiConfig(
+                dlp_base_url=os.getenv("DLP_URL"),
+                pii_threshold_k=int(os.getenv("DASH_PII_THRESHOLD_K", "6")),
+                sample_size_per_column=int(os.getenv("DASH_SAMPLE_COUNT", "100")),
+            )
+
+            eval_cfg = DashEvalJobConfig(
+                source_table=args.source_table,
+                gcs_output=args.eval_output_path,
+                report_path=args.eval_report_path,
+                max_line_per_file=2000000,
+                is_reattestation=str(args.is_reattestation).lower() == "true",
+                min_unique_cnt=10000,
+                pii_config=pii_cfg,
+            )
+
+            from mdlc.mds.cloud.dash_sanity_check import run_eval
+
+            dash_logger.info(f"Running EVAL with config={eval_cfg}")
+            run_eval(eval_cfg, splunk_cfg)
+            dash_logger.info("EVAL completed successfully")
+
+            return "EVAL completed", 0
+
+        elif task.command == "hash":
+
+            missing = [
+                name for name, value in [
+                    ("--target_table", args.target_table),
+                    ("--approve_input_path", args.approve_input_path),
+                    ("--approve_output_path", args.approve_output_path),
+                    ("--approve_report_path", args.approve_report_path),
+                    ("--dash_zip_path", args.dash_zip_path),
+                ]
+                if not value
+            ]
+
+            if missing:
+                return f"Missing required hash args: {missing}", 2
+
+            hash_cfg = DashHashJobConfig(
+                input_gcs_path=args.approve_input_path,
+                output_gcs_path=args.approve_output_path,
+                source_table=args.source_table,
+                output_table=args.target_table,
+                report_path=args.approve_report_path,
+                dash_zip_path=args.dash_zip_path,
+            )
+
+            from mdlc.mds.cloud.dash_driver_enhance import run_hash
+
+            dash_logger.info(f"Running HASH with config={hash_cfg}")
+            run_hash(hash_cfg, splunk_cfg)
+            dash_logger.info("HASH completed successfully")
+
+            return "HASH completed", 0
+        else:
+            return f"Unsupported DASH command: {task.command}", 2
 
     def _run_subprocess(self, task_id: str, cmd: list) -> tuple:
         """Run subprocess synchronously."""

@@ -20,3 +20,6 @@ mdlc-mds-agents==0.3.0.dev0+gitecff8a0
 
 # Additional dependencies for RCA features
 nest-asyncio==1.6.0
+
+# mdlc cloud version
+mdlc-mds-cloud==3.3.0
